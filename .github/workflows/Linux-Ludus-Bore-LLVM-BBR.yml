@@ -283,7 +283,7 @@ jobs:
 
       - name: Subir logs de build si falla
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs-${{ env._processor_opt }}-${{ github.run_attempt }}
           path: |
@@ -322,7 +322,7 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Subir artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-${{ env._processor_opt }}-${{ steps.meta.outputs.version }}
           path: dist/*.deb
@@ -332,7 +332,7 @@ jobs:
       # 1er intento: action oficial (puede fallar por carrera rara)
       - name: Crear/actualizar Release único (agrega assets)
         id: release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.release_tag || format('linux-ludus-{0}', github.event.inputs.kernel_version) }}
           name: Linux-Ludus ${{ steps.meta.outputs.version }}
