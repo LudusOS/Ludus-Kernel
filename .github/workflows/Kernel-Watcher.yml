@@ -86,9 +86,11 @@ jobs:
           set -euo pipefail
 
           # Plataformas soportadas (sin 'native')
+          # Nota: znver5 se omite porque clang-19 no soporta -march=znver5.
+          # Re-agregar cuando el workflow use LLVM 20+.
           CPU_OPTS=(
             "x86-64" "x86-64-v2" "x86-64-v3" "x86-64-v4"
-            "znver1" "znver2" "znver3" "znver4" "znver5"
+            "znver1" "znver2" "znver3" "znver4"
             "skylake" "tigerlake" "icelake-client"
             "rocketlake" "alderlake" "raptorlake"
             "meteorlake" "arrowlake" "arrowlake-s" "lunarlake"
@@ -98,7 +100,7 @@ jobs:
           cmdline_por_cpu() {
             case "$1" in
               # AMD Zen (znver2+)
-              znver2|znver3|znver4|znver5)
+              znver2|znver3|znver4)
                 echo "quiet loglevel=3 systemd.show_status=auto udev.log_priority=3 amd_pstate=active nowatchdog nmi_watchdog=0 kernel.split_lock_mitigate=0 mitigations=off"
                 ;;
               # Intel (familias específicas)

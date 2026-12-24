@@ -279,7 +279,7 @@ jobs:
           chmod +x install.sh
           # Responder prompts con sus valores por defecto, sin reintentar todo el build.
           set +o pipefail
-          yes "" | ./install.sh install
+          yes "" 2>/dev/null | ./install.sh install
 
       - name: Subir logs de build si falla
         if: failure()
