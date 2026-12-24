@@ -17,7 +17,7 @@ on:
         required: true
       kernel_version:
         description: "Versión del kernel (p.e. v6.16.5 o 6.16-latest)"
-        default: "6.18-latest"
+        default: "7.3-latest"
         required: true
       cpusched:
         description: "Scheduler: bore | eevdf | pds | bmq | cfs"
@@ -61,6 +61,7 @@ jobs:
       _debugdisable: "true"
       _noccache: "true"
       _STRIP: "true"
+      _nofallback: "true"
 
     steps:
       # ===== PASO 1: Liberar espacio en disco (CRÍTICO para kernel 6.18+) =====
@@ -123,7 +124,7 @@ jobs:
           sudo update-alternatives --install /usr/bin/llvm-config llvm-config /usr/bin/llvm-config-19 100
 
       - name: Checkout (este repo)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -232,24 +233,29 @@ jobs:
           git fetch --all --tags
           git checkout master
 
-      - name: Deshabilitar paquete -dbg (ahorra ~3GB de espacio)
+      - name: Configurar BTF y AppArmor (fragmento .myfrag)
         working-directory: linux-tkg
         run: |
-          # Crear fragmento para deshabilitar DEBUG_INFO completamente
-          echo 'CONFIG_DEBUG_INFO=n' > 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_NONE=y' >> 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=n' >> 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_DWARF4=n' >> 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_DWARF5=n' >> 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_BTF=n' >> 00-no-debug.myfrag
-          echo 'CONFIG_DEBUG_INFO_BTF_MODULES=n' >> 00-no-debug.myfrag
-          echo "Contenido del fragmento 00-no-debug.myfrag:"
-          cat 00-no-debug.myfrag
+          # BTF: necesario para bpf-restrict-fs y el monitor sysctl de systemd-networkd.
+          # AppArmor: perfil LSM esperado por Ubuntu (debe figurar en CONFIG_LSM).
+          # El fragmento debe ordenar después de los ajustes de _debugdisable (que pone
+          # DEBUG_INFO_NONE=y antes de fusionar los .myfrag), por eso empieza con 01-.
+          cat > 01-ludus-ubuntu.myfrag <<'EOF'
+          # CONFIG_DEBUG_INFO_NONE is not set
+          CONFIG_DEBUG_INFO_DWARF5=y
+          CONFIG_DEBUG_INFO_BTF=y
+          CONFIG_DEBUG_INFO_BTF_MODULES=y
+          CONFIG_SECURITY_APPARMOR=y
+          # CONFIG_DEFAULT_SECURITY_DAC is not set
+          CONFIG_DEFAULT_SECURITY_APPARMOR=y
+          CONFIG_LSM="landlock,lockdown,yama,integrity,apparmor,bpf"
+          EOF
+          echo "Contenido del fragmento 01-ludus-ubuntu.myfrag:"
+          cat 01-ludus-ubuntu.myfrag
 
-      - name: Parchar install.sh
+      - name: Registrar commit de linux-tkg
         working-directory: linux-tkg
-        run: |
-          sed -i 's/_kernel_flavor="tkg-${_kernel_localversion}"/_kernel_flavor="${_kernel_localversion}"/' install.sh
+        run: git log -1 --format='linux-tkg %H %ad %s' --date=iso
 
       - name: Forzar módulos .ko (sin compresión) solo en cpu_opt=x86-64
         if: ${{ github.event.inputs.cpu_opt == 'x86-64' }}
@@ -271,11 +277,21 @@ jobs:
         shell: bash
         run: |
           chmod +x install.sh
-          set -e
-          ./install.sh install || {
-            echo "::warning::install.sh pidió interacción; reintentando con respuestas por defecto"
-            yes "" | ./install.sh install
-          }
+          # Responder prompts con sus valores por defecto, sin reintentar todo el build.
+          set +o pipefail
+          yes "" | ./install.sh install
+
+      - name: Subir logs de build si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ env._processor_opt }}-${{ github.run_attempt }}
+          path: |
+            linux-tkg/logs/
+            linux-tkg/kernelconfig.new
+            linux-tkg/*.myfrag
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Recolectar .deb
         shell: bash
@@ -315,6 +331,7 @@ jobs:
 
       # 1er intento: action oficial (puede fallar por carrera rara)
       - name: Crear/actualizar Release único (agrega assets)
+        id: release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.release_tag || format('linux-ludus-{0}', github.event.inputs.kernel_version) }}
@@ -327,9 +344,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
-      # Reintento robusto con gh: crea el release si no existe y sube assets
+      # Reintento robusto con gh: solo si falló la publicación (no si falló el build)
       - name: Reintento de publicación con gh (si el paso anterior falló)
-        if: failure()
+        if: steps.release.outcome == 'failure'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
